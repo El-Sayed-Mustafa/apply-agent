@@ -81,6 +81,13 @@ PACE = 2.0
 JS_SEARCH = r"""() => {
   const isPost = t => /^(feed post|منشور)/i.test(t);
   const out = [], seen = new Set();
+  // رقم المنشور (urn) مش في الكارت نفسه من أكتوبر 2026. لينكدإن بيحطه في
+  // بيانات الصفحة جنب مفتاح الكارت: "TranslationState-null<key>" وبعده
+  // "reactionState-urn:li:activity:<id>". الكروت اللي بتيجي بالتمرير
+  // بياناتها في ردود الشبكة — بايثون بيكمّلها من هناك (urn_for).
+  // بس سكريبتات البيانات — قراية الصفحة كلها كنص كانت بتوقّع الصفحة (Page crashed)
+  const blob = [...document.querySelectorAll('script')]
+    .map(s => s.textContent || '').filter(x => x.includes('TranslationState-null')).join(' ');
   document.querySelectorAll('div,li,article').forEach(e => {
     const t = (e.innerText || '').trim();
     if (t.length < 200 || t.length > 6000 || !isPost(t)) return;
@@ -91,20 +98,106 @@ JS_SEARCH = r"""() => {
     const who = e.querySelector('a[href*="/in/"]');
     const links = [...e.querySelectorAll('a[href]')]
       .map(a => a.getAttribute('href') || '')
-      .filter(h => /^https?:/.test(h) && !/linkedin\.com\/(in|company)\//.test(h));
+      .filter(h => /^(https?:|mailto:)/.test(h) && !/linkedin\.com\/(in|company)\//.test(h));
 
-    // لينك المنشور نفسه — من غيره "صفحة التقديم" كانت بتروح لبروفايل
-    // اللي نشر (SMART VISIONS، 17 نوفمبر)
+    const focus = e.matches('[componentkey^="update-card-focus"]') ? e
+      : (e.querySelector('[componentkey^="update-card-focus"]') || e.closest('[componentkey^="update-card-focus"]'));
+    const key = focus ? focus.getAttribute('componentkey')
+      .replace(/^update-card-focus/, '').replace(/FeedType_.*$/, '') : '';
+    let urn = '';
+    if (key) {
+      const i = blob.indexOf('TranslationState-null' + key);
+      const m = i < 0 ? null : blob.slice(i, i + 800).match(/urn:li:(?:activity|ugcPost|share):\d{15,}/);
+      urn = m ? m[0] : '';
+    }
+    // الشكل القديم، لو رجع
     const perma = e.querySelector('a[href*="/feed/update/urn:li:"], a[href*="/posts/"]');
     out.push({
       text: t.slice(0, 4000),
       who_url: who ? (who.getAttribute('href') || '').split('?')[0] : '',
       post_url: perma ? new URL(perma.getAttribute('href'), location.origin).href.split('?')[0] : '',
-      links: [...new Set(links)].slice(0, 4)
+      key: key, urn: urn,
+      links: [...new Set(links)].slice(0, 8)
     });
   });
   return out.slice(0, 30);
 }"""
+
+# ── لينك المنشور ولينك التقديم ─────────────────────────────────────────
+URN = re.compile(r"urn:li:(?:activity|ugcPost|share):\d{15,}")
+
+
+class Wire:
+    """
+    ردود لينكدإن اللي فيها بيانات الكروت اللي بتيجي بالتمرير. بنحفظ
+    الرد نفسه، والنص بيتقري بعدين برّه الـcallback (Playwright المتزامن
+    مابيحبش نقرا جوّاه).
+    """
+
+    def __init__(self):
+        self.pending, self.text = [], ""
+
+    def on_response(self, r):
+        try:
+            # بس رد الصفحة التالية من النتايج. قراية كل الردود (ميديا،
+            # تتبّع…) كانت بتوقّع الصفحة — اتقاس 4 ديسمبر.
+            if "/rsc-action/actions/pagination" in r.url:
+                self.pending.append(r)
+        except Exception:
+            pass
+
+    def drain(self) -> str:
+        for r in self.pending:
+            try:
+                t = r.text()
+            except Exception:
+                continue
+            if "TranslationState-null" in t:
+                self.text += t
+        self.pending = []
+        return self.text
+
+
+def urn_for(key: str, blob: str) -> str:
+    """رقم المنشور من بيانات لينكدإن، بمفتاح الكارت."""
+    if not key or not blob:
+        return ""
+    i = blob.find("TranslationState-null" + key)
+    if i < 0:
+        return ""
+    m = URN.search(blob, i, i + 800)
+    return m.group(0) if m else ""
+
+
+def post_link(p: dict, blob: str = "") -> str:
+    """لينك المنشور نفسه: القديم لو موجود، أو من رقمه."""
+    if p.get("post_url"):
+        return p["post_url"]
+    urn = p.get("urn") or urn_for(p.get("key") or "", blob)
+    return f"https://www.linkedin.com/feed/update/{urn}/" if urn else ""
+
+
+# جوّه لينكدإن: هاشتاج وبحث وبروفايلات — مش صفحة تقديم. 110 من 300 وظيفة
+# منشورات (15 نوفمبر – 4 ديسمبر) كانت بتفتح "#hiring" بدل المنشور.
+_INTERNAL = re.compile(r"linkedin\.com/(?:search|feed/hashtag|in/|company/|school/|services/|"
+                       r"groups/|events/|newsletters/|pulse/|posts/|feed/)", re.I)
+
+
+def apply_links(links: list[str]) -> list[str]:
+    """لينكات التقديم الحقيقية بس. safety/go بيتفك للينك اللي جوّاه."""
+    out = []
+    for h in links or []:
+        if h.startswith("mailto:"):
+            continue
+        if "linkedin.com/safety/go" in h:
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(h).query).get("url")
+            h = q[0] if q else ""
+        if not h.startswith("http") or _INTERNAL.search(h):
+            continue
+        if h not in out:
+            out.append(h)
+    return out
+
 
 # سطور الواجهة اللي بتتلم مع النص
 NOISE = re.compile(
@@ -212,20 +305,26 @@ def collect_feed(page, scrolls: int = FEED_SCROLLS) -> list[dict]:
     session.human_pause(6, 9)
     session.guard(page)
     found: dict[str, dict] = {}
-    for _ in range(scrolls):
-        try:
-            raw = page.evaluate(JS_SEARCH)
-        except Exception as exc:
-            print(f"   ⚠ تعذّرت قراءة الصفحة الرئيسية: {exc}")
-            raw = []
-        for p in raw:
-            author, body = clean(p["text"])
-            if len(body) < MIN_CHARS or body[:160].lower() in found:
-                continue
-            found[body[:160].lower()] = {"author": author, "author_url": p["who_url"],
-                                         "post_url": p.get("post_url") or "",
-                                         "links": p["links"], "text": body, "query": "feed"}
-        scroll(page)
+    wire = Wire()
+    page.on("response", wire.on_response)
+    try:
+        for _ in range(scrolls):
+            try:
+                raw = page.evaluate(JS_SEARCH)
+            except Exception as exc:
+                print(f"   ⚠ تعذّرت قراءة الصفحة الرئيسية: {exc}")
+                raw = []
+            blob = wire.drain()
+            for p in raw:
+                author, body = clean(p["text"])
+                if len(body) < MIN_CHARS or body[:160].lower() in found:
+                    continue
+                found[body[:160].lower()] = {"author": author, "author_url": p["who_url"],
+                                             "post_url": post_link(p, blob),
+                                             "links": p["links"], "text": body, "query": "feed"}
+            scroll(page)
+    finally:
+        page.remove_listener("response", wire.on_response)
     return list(found.values())
 
 
@@ -237,7 +336,15 @@ def collect(page, queries: list[str], want: int = MAX_POSTS) -> list[dict]:
     # استعلامين بيملوا العدد المطلوب والاستعلامات الخليجية
     # والعربية — اللي هي أهم حاجة — مابتشتغلش أصلاً.
     per_query = max(2, want // max(len(queries), 1))
+    wire = Wire()
+    page.on("response", wire.on_response)
+    try:
+        return _collect(page, queries, want, per_query, found, wire)
+    finally:
+        page.remove_listener("response", wire.on_response)
 
+
+def _collect(page, queries, want, per_query, found, wire) -> list[dict]:
     for q in queries:
         if len(found) >= want:
             break
@@ -262,6 +369,7 @@ def collect(page, queries: list[str], want: int = MAX_POSTS) -> list[dict]:
                 print(f"   ⚠ تعذّرت قراءة نتايج «{q}»: {exc}")
                 raw = []
 
+            blob = wire.drain()
             for p in raw:
                 if got >= per_query:
                     break
@@ -275,7 +383,7 @@ def collect(page, queries: list[str], want: int = MAX_POSTS) -> list[dict]:
                 found[key] = {
                     "author": author,
                     "author_url": p["who_url"],
-                    "post_url": p.get("post_url") or "",
+                    "post_url": post_link(p, blob),
                     "links": p["links"],
                     "text": body,
                     "query": q,
@@ -483,8 +591,10 @@ def to_job(post: dict, data: dict) -> Job:
     apply = (data.get("apply") or "").strip()
     email = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", apply)
     # الترتيب: لينك تقديم حقيقي → المنشور نفسه → mailto → بروفايل اللي نشر
-    apply_url = apply if apply.startswith("http") else next(
-        (l for l in post["links"] if l.startswith("http")), "")
+    real = apply_links(post["links"])
+    if apply.startswith("http") and not apply_links([apply]):
+        apply = ""                       # الموديل نقل لينك هاشتاج أو بحث
+    apply_url = apply if apply.startswith("http") else (real[0] if real else "")
     apply_url = (apply_url or post.get("post_url")
                  or (f"mailto:{email.group(0)}" if email else "") or post["author_url"] or "")
 

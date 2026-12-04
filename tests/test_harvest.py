@@ -290,3 +290,38 @@ def test_a_failed_batch_is_not_marked_as_asked():
     src = inspect.getsource(harvest.run)
     # الحفظ في seen بيحصل بعد ما الدفعة ترجع، مش قبلها
     assert src.index("extract_batch(") < src.index("seen[post_hash(")
+
+
+# ── 4 ديسمبر: لينك المنشور مش صفحة الهاشتاج ────────────────────────────
+
+HASHTAG = "https://www.linkedin.com/search/results/all/?keywords=%23hiring&origin=HASH_TAG_FROM_FEED"
+
+
+def test_hashtag_and_search_links_are_never_the_apply_page():
+    """110 من 300 وظيفة منشورات كانت بتفتح صفحة "#hiring" بدل المنشور."""
+    safety = ("https://www.linkedin.com/safety/go/?url=https%3A%2F%2Flnkd%2Ein%2Fg_-2s3ZF"
+              "&urlhash=DqS6&mt=x")
+    links = [HASHTAG, "https://www.linkedin.com/search/results/content/?keywords=ai",
+             "https://www.linkedin.com/in/someone/", safety, "https://careers.acme.ai/jobs/42"]
+    assert harvest.apply_links(links) == ["https://lnkd.in/g_-2s3ZF", "https://careers.acme.ai/jobs/42"]
+
+
+def test_post_url_comes_from_the_card_key_in_linkedin_data():
+    """الشكل اللي اتقاس 4 ديسمبر على صفحة بحث حقيقية."""
+    blob = ('{"id":"TranslationState-null_lUuuHg1Pp3"}},"value":{"stringValue":"Original"}},'
+            '{"key":{"id":"reactionState-urn:li:activity:7534584669120626688"}}')
+    p = {"key": "_lUuuHg1Pp3", "urn": "", "post_url": ""}
+    assert harvest.post_link(p, blob) == \
+        "https://www.linkedin.com/feed/update/urn:li:activity:7534584669120626688/"
+    assert harvest.post_link({"key": "other", "urn": ""}, blob) == ""
+    assert harvest.post_link({"urn": "urn:li:ugcPost:7534582247874785280"}) == \
+        "https://www.linkedin.com/feed/update/urn:li:ugcPost:7534582247874785280/"
+
+
+def test_a_post_with_only_a_hashtag_link_opens_the_post_itself():
+    d = {"title": "AI Engineer", "company": "Acme", "location": "Dubai", "remote_type": "onsite",
+         "apply": "", "summary": "s"}
+    post = _post(links=[HASHTAG], post_url="https://www.linkedin.com/feed/update/urn:li:activity:1/")
+    assert harvest.to_job(post, d).url == "https://www.linkedin.com/feed/update/urn:li:activity:1/"
+    # والموديل لو نقل لينك الهاشتاج كـ"apply" برضه مايتاخدش
+    assert harvest.to_job(post, {**d, "apply": HASHTAG}).url.endswith("activity:1/")
