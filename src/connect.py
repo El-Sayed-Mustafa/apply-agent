@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 
 from dotenv import load_dotenv
 
-from .linkedin import people, session
+from .linkedin import invites, people, session
 from .linkedin.session import Blocked
 from .main import get_client
 
@@ -35,10 +35,13 @@ load_dotenv()
 
 # سقف LinkedIn الأسبوعي للحسابات المجانية حوالي 100. بنشتغل تحته
 # بهامش واضح — الاقتراب من السقف نفسه بيرفع احتمال المراجعة.
-WEEKLY_BUDGET = int(os.getenv("CONNECT_WEEKLY", "60"))
-DAILY_BUDGET = int(os.getenv("CONNECT_DAILY", "12"))
+# 4 ديسمبر 2026: اتقاس القبول — 154 من 305 دعوة اتقبلت (~50%)، فاتزوّدت
+# من 60/12 لـ80/14 — 80 هو الهامش اللي الاختبار بيحرسه تحت سقف لينكدإن (~100).
+WEEKLY_BUDGET = int(os.getenv("CONNECT_WEEKLY", "80"))
+DAILY_BUDGET = int(os.getenv("CONNECT_DAILY", "14"))
 PER_RUN = int(os.getenv("CONNECT_PER_RUN", "6"))
 PAUSE_EVERY = 4          # وقفة أطول كل كام دعوة
+WITHDRAW_PER_RUN = int(os.getenv("CONNECT_WITHDRAW_PER_RUN", "20"))
 
 
 def _since(db, **kw) -> int:
@@ -150,6 +153,65 @@ def record(db, p: dict, status: str, note: str = "") -> None:
         print(f"   (تسجيل {p.get('name')} فشل — {type(exc).__name__}: {exc})"[:130])
 
 
+# ── القبول والسحب ───────────────────────────────────────────────────────
+
+def _set_status(db, key: str, status: str, note: str = "") -> None:
+    row = {"status": status, "responded_at": datetime.now(timezone.utc).isoformat()}
+    if note:
+        row["note"] = note[:300]
+    try:
+        db.table("contacts").update(row).eq("profile_key", key).execute()
+    except Exception:
+        # لو الجدول مابيقبلش "withdrawn" — نسجّلها skipped ومعاها السبب
+        db.table("contacts").update({**row, "status": "skipped",
+                                     "note": f"withdrawn: {note}"[:300]}) \
+            .eq("profile_key", key).execute()
+
+
+def tidy(page, db, withdraw_cap: int = WITHDRAW_PER_RUN) -> dict:
+    """
+    اقرا الدعوات المعلّقة في لينكدإن: اللي اختفى منها = قبل. واسحب
+    اللي عدّى عليه 3 أسابيع من غير رد، الأقدم الأول، بسقف لكل تشغيلة.
+    """
+    sent = invites.read_sent(page)
+    keys = {it["profile_key"] for it in sent["items"]}
+    accepted = 0
+    if sent["complete"]:
+        day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        rows = db.table("contacts").select("profile_key,invited_at") \
+            .eq("status", "pending").execute().data
+        for r in rows:
+            if r["profile_key"] not in keys and (r.get("invited_at") or "") < day_ago:
+                _set_status(db, r["profile_key"], "accepted")
+                accepted += 1
+    else:
+        print(f"   (الدعوات ماتحمّلتش كلها: {len(sent['items'])} من {sent['total']} — "
+              "القبول مش هيتحسب المرة دي)")
+
+    # بنسحب بس اللي البرنامج بعته — 136 من 287 معلّقة يوم 4 ديسمبر ماكانوش
+    # في الجدول (بعتّهم إنت بنفسك أو من حتة تانية)، ودول مش بتوعنا.
+    ours = {r["profile_key"] for r in db.table("contacts").select("profile_key")
+            .eq("status", "pending").execute().data}
+    old = sorted((it for it in sent["items"]
+                  if it["profile_key"] in ours
+                  and (it["days"] or 0) >= invites.WITHDRAW_AFTER_DAYS),
+                 key=lambda it: -(it["days"] or 0))
+    withdrawn = 0
+    for it in old[:max(withdraw_cap, 0)]:
+        ok, why = invites.withdraw(page, it["name"])
+        if ok:
+            withdrawn += 1
+            _set_status(db, it["profile_key"], "withdrawn", f"اتسحبت بعد {it['ago']}")
+            print(f"   ↩ اتسحبت: {it['name'][:30]} ({it['ago']})")
+        else:
+            print(f"   · ماتسحبتش: {it['name'][:30]} — {why}")
+        session.human_pause(4, 9)
+    print(f"   📬 معلّق {len(sent['items'])} · قبلوا {accepted} · اتسحب {withdrawn} · "
+          f"قديم فاضل {max(len(old) - withdrawn, 0)}")
+    return {"pending": len(sent["items"]), "accepted": accepted, "withdrawn": withdrawn,
+            "old_left": max(len(old) - withdrawn, 0), "complete": sent["complete"]}
+
+
 def show_stats(db) -> None:
     rows = db.table("contacts").select("status,kind:headline,invited_at").execute().data
     allowed, week, day = budget_left(db)
@@ -179,6 +241,8 @@ def main() -> int:
     ap.add_argument("--send", action="store_true", help="ابعت فعلاً")
     ap.add_argument("--stats", action="store_true")
     ap.add_argument("--limit", type=int, default=PER_RUN)
+    ap.add_argument("--tidy", action="store_true",
+                    help="بس: سجّل القبول واسحب القديم (من غير دعوات جديدة)")
     args = ap.parse_args()
 
     if args.login:
@@ -192,7 +256,7 @@ def main() -> int:
 
     allowed, week, day = budget_left(db)
     allowed = min(allowed, args.limit)
-    if allowed <= 0:
+    if allowed <= 0 and not args.tidy:
         print(f"الميزانية خلصت — الأسبوع {week} متبقي · اليوم {day} متبقي")
         return 0
 
@@ -214,6 +278,18 @@ def main() -> int:
         if not session.logged_in(page):
             print("❌ مفيش جلسة. شغّل: python -m src.connect --login")
             return 1
+
+        tidied = {}
+        if args.send or args.tidy:
+            try:
+                tidied = tidy(page, db)
+            except Blocked as b:
+                print(f"\n🛑 {b}\n   وقفنا. ماتشغّلش تاني النهاردة.")
+                return 1
+            except Exception as exc:
+                print(f"   (ترتيب الدعوات اتخطّى — {type(exc).__name__}: {str(exc)[:80]})")
+            if args.tidy:
+                return 0
 
         try:
             candidates = gather(page, db, companies, allowed)
@@ -285,7 +361,7 @@ def main() -> int:
             "status": "failed" if blocked else ("partial" if failed else "ok"),
             "items_seen": len(picks),
             "items_new": sent,
-            "detail": {"sent": sent, "skipped": failed, "blocked": blocked,
+            "detail": {"sent": sent, "skipped": failed, "blocked": blocked, **tidied,
                        "week_left": week - sent, "day_left": day - sent},
         }).execute()
     except Exception as exc:

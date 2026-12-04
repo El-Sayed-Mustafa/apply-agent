@@ -86,7 +86,11 @@ def test_same_person_different_links_same_key():
     ("CTO & Co-founder", "leader"),
     ("Head of AI", "leader"),
     ("Senior Machine Learning Engineer", "peer"),
-    ("Backend Developer", "peer"),
+    ("AI Engineer at Careem", "peer"),
+    # 4 ديسمبر: الزمايل العموميين مابيقبلوش (القبول كله ~6%)
+    ("Backend Developer", None),
+    ("Data Entry & Onboarding Specialist | Uber Egypt", None),
+    ("IT Infrastructure Engineer at Careem", None),
     ("Account Executive, EMEA", None),
     ("Real Estate Consultant", None),
     ("", None),
@@ -355,3 +359,21 @@ def test_selector_uses_the_exact_aria():
                "invite_aria": "Invite Heba Ismail to connect"})
     assert any('aria-label="Invite Heba Ismail to connect"' in q
                for q in page.queries)
+
+
+# ── 4 ديسمبر: القبول والسحب ────────────────────────────────────────────
+
+@pytest.mark.parametrize("ago,days", [
+    ("1 hour", 1 / 24), ("19 hours", 19 / 24), ("2 days", 2), ("3 weeks", 21),
+    ("1 month", 30), ("a week", 7), ("", None), ("yesterday", None),
+])
+def test_invite_age(ago, days):
+    from src.linkedin import invites
+    got = invites.age_days(ago)
+    assert (got is None and days is None) or abs(got - days) < 1e-9
+
+
+def test_old_invites_cross_the_withdraw_line():
+    from src.linkedin import invites
+    assert invites.age_days("3 weeks") >= invites.WITHDRAW_AFTER_DAYS
+    assert invites.age_days("2 weeks") < invites.WITHDRAW_AFTER_DAYS

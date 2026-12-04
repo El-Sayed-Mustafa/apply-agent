@@ -28,9 +28,14 @@ RECRUITER = re.compile(
     r"sourcer|staffing|acquisition)", re.I)
 
 # ناس المجال — زمايل محتملين، وبيقدروا يرشّحوك من جوّه
+#
+# 4 ديسمبر 2026: كانت بتمسك أي "data" أو "engineer" — 220 من 305 دعوة
+# معلّقة راحت لزمايل عموميين (حتى "Data Entry Specialist")، والقبول كله
+# حوالي 6%. دلوقتي لازم المسمى يقول AI/ML صراحةً.
 PEER = re.compile(
-    r"\b(ai|ml|machine\s+learning|llm|data|automation|backend|platform|"
-    r"software|engineer|engineering|developer|architect|devops|mlops)\b", re.I)
+    r"\b(ai|a\.i\.|ml|machine\s+learning|llms?|gen\s?ai|generative|mlops|nlp|"
+    r"deep\s+learning|computer\s+vision|data\s+scien\w*|applied\s+scien\w*|"
+    r"(?:ai|ml|intelligent)\s+automation)\b", re.I)
 
 # ناس القرار — بس بحرص: دول بيتبعتلهم دعوات كتير أصلاً
 LEADER = re.compile(r"\b(cto|vp\s+(?:of\s+)?engineering|head\s+of\s+(?:ai|data|"
@@ -40,7 +45,8 @@ LEADER = re.compile(r"\b(cto|vp\s+(?:of\s+)?engineering|head\s+of\s+(?:ai|data|"
 SKIP = re.compile(
     r"\b(sales|marketing|account\s+executive|business\s+development|"
     r"real\s+estate|insurance|photographer|designer|copywriter|"
-    r"consultant\s+at\s+self|freelance\s+writer)\b", re.I)
+    r"consultant\s+at\s+self|freelance\s+writer|data\s+entry|student|intern|"
+    r"customer\s+(?:service|support))\b", re.I)
 
 PRIORITY = {"recruiter": 1, "leader": 2, "peer": 3}
 
