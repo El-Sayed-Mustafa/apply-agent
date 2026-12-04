@@ -49,7 +49,9 @@ MIN_SCORE = int(os.getenv("ENGAGE_MIN_SCORE", "70"))
 # سقوف يومية. المتابعة أخف من الدعوة بكتير، بس عشرين متابعة
 # في الساعة سلوك بوت مهما كان الحد.
 DAILY_COMPANIES = 8
-DAILY_PEOPLE = 5
+# ناشرين وظايف AI (state/hiring_posters.json) — 20 في اليوم، طلب 4 ديسمبر 2026
+DAILY_PEOPLE = int(os.getenv("ENGAGE_DAILY_PEOPLE", "20"))
+POSTER_GAP = (60, 150)      # ثواني بين متابعة ناشر والتاني
 DAILY_ALERTS = 3
 
 FOLLOW_BTN = ('button[aria-label^="Follow"]',
@@ -259,14 +261,51 @@ def follow_company(page, slug: str) -> tuple[bool, str]:
     return _follow_here(page)
 
 
-def follow_person(page, profile_url: str) -> tuple[bool, str]:
+def follow_person(page, profile_url: str, name: str = "") -> tuple[bool, str]:
+    """
+    متابعة شخص من بروفايله. الزرار اسمه "Follow <الاسم>" (اتقاس 4
+    ديسمبر)، وفي الصفحة زراير Follow تانية لناس مقترحين — فبنمسك زرار
+    صاحب البروفايل بالاسم، مش أول زرار.
+    """
     try:
         page.goto(profile_url, wait_until="domcontentloaded", timeout=45_000)
     except Exception as exc:
         return False, str(exc)[:60]
     session.human_pause(4, 8)
     session.guard(page)
-    return _follow_here(page)
+    first = (name or "").split()[0] if (name or "").split() else ""
+    if not first:
+        return False, "من غير اسم — مش هنخمّن أنهي زرار"
+    try:
+        top = page.locator("main button[aria-label^='Following '], main button[aria-label^='Unfollow ']") \
+            .filter(has_text=re.compile(".")).first
+        if top.count() and first.lower() in (top.get_attribute("aria-label") or "").lower():
+            return False, "متابع بالفعل"
+        btn = page.locator(f"main button[aria-label^='Follow {first}']").first
+        if not btn.count():
+            # بعد المتابعة الزرار بيختفي من فوق ويروح جوّه More (اتقاس 4 ديسمبر)
+            return False, "مفيش Follow ظاهر — متابَع بالفعل أو جوّه More"
+        btn.click(timeout=10_000)
+    except Exception as exc:
+        return False, f"المتابعة: {type(exc).__name__}"
+    session.human_pause(2, 4)
+    session.guard(page)
+    return True, ""
+
+
+def posters_plan(state: dict, room: int, path: Path | None = None) -> list[dict]:
+    """ناشرين وظايف AI لسه مش متابَعين — الأحدث والأكتر نشرًا الأول."""
+    path = path or Path("state/hiring_posters.json")
+    if room <= 0 or not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    done = state.get("people", {})
+    todo = [v for k, v in data.items() if k not in done]
+    todo.sort(key=lambda v: (v.get("last") or "", v.get("n", 0)), reverse=True)
+    return todo[:room]
 
 
 def set_alert(page, keyword: str, location: str) -> tuple[bool, str]:
@@ -311,8 +350,6 @@ def run(send: bool = False) -> dict:
     state = load()
 
     jobs = targets(db)
-    if not jobs:
-        return {"error": f"مفيش وظايف فوق {MIN_SCORE}"}
 
     room_c = DAILY_COMPANIES - done_today(state, "companies")
     room_p = DAILY_PEOPLE - done_today(state, "people")
@@ -335,11 +372,20 @@ def run(send: bool = False) -> dict:
         print(f"   {j['score']:>3}  {(j['company_name'] or '—')[:26]:<28}"
               f"{j['title'][:44]}")
 
-    if not send:
-        print(f"\n(معاينة: {len(plan)} شركة. للتنفيذ: --send)")
-        return {"planned": len(plan), "sent": 0}
+    folks = posters_plan(state, room_p)
+    if folks:
+        print(f"\n👤 ناشرين وظايف AI ({len(folks)}):")
+        for v in folks:
+            print(f"   {v.get('name', '—')[:26]:<28}{v.get('title', '')[:40]}")
 
-    done = 0
+    if not send:
+        print(f"\n(معاينة: {len(plan)} شركة، {len(folks)} ناشر. للتنفيذ: --send)")
+        return {"planned": len(plan) + len(folks), "sent": 0}
+
+    done = people_done = 0
+    if not plan and not folks:
+        print("مفيش حد جديد نتابعه النهاردة.")
+        return {"planned": 0, "sent": 0}
     with session.browser(headless=False) as page:
         if not session.logged_in(page):
             return {"error": "مفيش جلسة LinkedIn"}
@@ -375,13 +421,32 @@ def run(send: bool = False) -> dict:
                 print(f"   {'✅' if ok else '•'} {j['company_name'][:24]:<26}"
                       f"{slug[:24]:<26}{why} {note}".rstrip())
                 session.human_pause(6, 12)
+
+            for v in folks:
+                url = v.get("url") or ""
+                m = re.search(r"/company/([^/?#]+)", url)
+                if m:
+                    ok, why = follow_company(page, m.group(1))
+                else:
+                    ok, why = follow_person(page, url, v.get("name") or "")
+                key = url.rstrip("/").lower()
+                state["people"][key] = {"at": datetime.now(timezone.utc).isoformat(),
+                                        "url": url, "name": v.get("name"),
+                                        "followed": ok, "why": why}
+                store(state)
+                people_done += 1 if ok else 0
+                print(f"   {'✅' if ok else '•'} {(v.get('name') or '—')[:26]:<28}{why}")
+                # 20 في اليوم بس متفرّقين: دقيقة لدقيقتين ونص بين كل واحد.
+                # 20 ورا بعض في دقايق = سلوك bot (test_daily_caps_are_modest)
+                session.human_pause(*POSTER_GAP)
         except Blocked as b:
             store(state)
-            return {"error": f"اعتراض: {b}", "sent": done}
+            return {"error": f"اعتراض: {b}", "sent": done + people_done}
 
     store(state)
-    print(f"\n📊 اتابع {done} شركة")
-    return {"planned": len(plan), "sent": done}
+    print(f"\n📊 اتابع {done} شركة · {people_done} ناشر")
+    return {"planned": len(plan) + len(folks), "sent": done + people_done,
+            "companies": done, "posters": people_done}
 
 
 def show_stats() -> None:

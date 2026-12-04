@@ -325,3 +325,21 @@ def test_a_post_with_only_a_hashtag_link_opens_the_post_itself():
     assert harvest.to_job(post, d).url == "https://www.linkedin.com/feed/update/urn:li:activity:1/"
     # والموديل لو نقل لينك الهاشتاج كـ"apply" برضه مايتاخدش
     assert harvest.to_job(post, {**d, "apply": HASHTAG}).url.endswith("activity:1/")
+
+
+def test_ai_hiring_posters_are_remembered_for_following(tmp_path):
+    """طلب 4 ديسمبر: اللي بينشر وظايف AI مناسبة يتابَع، عشان الفيد يتملي بيها."""
+    import json
+    path = tmp_path / "posters.json"
+    d = {"title": "AI Engineer", "company": "Acme", "location": "Dubai", "remote_type": "onsite",
+         "apply": "", "summary": "s"}
+    post = _post(author="Yogesh Jindal", author_url="https://www.linkedin.com/in/yogesh44/?trk=x")
+    harvest.remember_poster(post, harvest.to_job(post, d), path)
+    harvest.remember_poster(post, harvest.to_job(post, d), path)
+    page = _post(author="Jobs In Middle East", author_url="https://www.linkedin.com/company/jobs-me/")
+    harvest.remember_poster(page, harvest.to_job(page, d), path)
+    harvest.remember_poster(_post(author_url=""), harvest.to_job(_post(), d), path)   # من غير لينك: لأ
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert set(data) == {"https://www.linkedin.com/in/yogesh44", "https://www.linkedin.com/company/jobs-me"}
+    assert data["https://www.linkedin.com/in/yogesh44"]["n"] == 2
+    assert data["https://www.linkedin.com/in/yogesh44"]["url"] == "https://www.linkedin.com/in/yogesh44/"

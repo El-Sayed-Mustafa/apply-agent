@@ -23,9 +23,14 @@ def test_threshold_matches_delivery():
 
 
 def test_daily_caps_are_modest():
-    """عشرين متابعة في الساعة سلوك بوت مهما كان الحد."""
+    """
+    عشرين متابعة في الساعة سلوك بوت مهما كان الحد. 4 ديسمبر: الناشرين
+    بقوا 20 في اليوم بطلبك — بس متفرّقين دقيقة على الأقل بين كل واحد،
+    فالعشرين بياخدوا أكتر من 20 دقيقة مش دقايق.
+    """
     assert engage.DAILY_COMPANIES <= 10
-    assert engage.DAILY_PEOPLE <= 8
+    assert engage.DAILY_PEOPLE <= 20
+    assert engage.POSTER_GAP[0] >= 60 and engage.DAILY_PEOPLE * engage.POSTER_GAP[0] >= 20 * 60
 
 
 def test_send_is_opt_in():
@@ -161,3 +166,17 @@ def test_old_state_format_still_counts():
         "c": "2020-01-01T00:00:00+00:00",
     }}
     assert engage.done_today(state, "companies") == 2
+
+
+def test_posters_plan_skips_followed_and_takes_newest(tmp_path):
+    import json
+    path = tmp_path / "posters.json"
+    path.write_text(json.dumps({
+        "a": {"url": "a", "name": "A", "last": "2026-12-01", "n": 1},
+        "b": {"url": "b", "name": "B", "last": "2026-12-04", "n": 3},
+        "c": {"url": "c", "name": "C", "last": "2026-12-03", "n": 1},
+    }), encoding="utf-8")
+    state = {"people": {"c": {"at": "2026-12-04"}}}
+    assert [v["name"] for v in engage.posters_plan(state, 5, path)] == ["B", "A"]
+    assert engage.posters_plan(state, 0, path) == []
+    assert engage.DAILY_PEOPLE == 20

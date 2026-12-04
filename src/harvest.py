@@ -29,11 +29,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import time
 import urllib.parse
 from datetime import datetime, timezone
+from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
@@ -95,7 +97,8 @@ JS_SEARCH = r"""() => {
     if (seen.has(k)) return;
     seen.add(k);
 
-    const who = e.querySelector('a[href*="/in/"]');
+    // أول لينك لناشر: شخص أو صفحة شركة ("Jobs In Middle East"، "MENA AI")
+    const who = e.querySelector('a[href*="/in/"], a[href*="/company/"]');
     const links = [...e.querySelectorAll('a[href]')]
       .map(a => a.getAttribute('href') || '')
       .filter(h => /^(https?:|mailto:)/.test(h) && !/linkedin\.com\/(in|company)\//.test(h));
@@ -553,6 +556,32 @@ def extract_batch(client, posts: list[dict],
     return None, last or "كل الموديلات فشلت"
 
 
+# ── ناشرين وظايف الـAI ─────────────────────────────────────────────────
+# اللي نشر وظيفة عدّت الاستهداف بيتسجّل هنا، و`src.engage` بيتابعه —
+# عشان منشوراته الجاية (غالبًا وظايف تانية من نفس النوع) تظهر في الفيد
+# بتاعك وتتقري من `collect_feed`. طلب 4 ديسمبر 2026.
+POSTERS = Path("state/hiring_posters.json")
+
+
+def remember_poster(post: dict, job, path: Path | None = None) -> None:
+    url = (post.get("author_url") or "").split("?")[0]
+    if not re.search(r"linkedin\.com/(?:in|company)/[^/]+", url):
+        return
+    path = path or POSTERS
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except Exception:
+        data = {}
+    key = url.rstrip("/").lower()
+    now = datetime.now(timezone.utc).isoformat()
+    v = data.get(key) or {"url": url if url.endswith("/") else url + "/", "n": 0, "first": now}
+    v.update(name=(post.get("author") or "")[:80], last=now, n=v.get("n", 0) + 1,
+             title=(job.title or "")[:100], location=(job.location or "")[:60])
+    data[key] = v
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
 class _Row:
     """أقل شكل تحتاجه targeting.evaluate."""
 
@@ -725,6 +754,8 @@ def run(dry: bool = False, limit: int = MAX_POSTS) -> dict:
                 print(f"   ↷ {j.title[:42]:<44}{verdict.reason[:28]}")
                 continue
             jobs.append(j)
+            if not dry:
+                remember_poster(p, j)
             print(f"   ✅ {j.title[:42]:<44}{(j.company_name or '')[:22]:<24}"
                   f"{j.location or '—'}")
 
