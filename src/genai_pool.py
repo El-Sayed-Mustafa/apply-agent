@@ -21,6 +21,9 @@
                     وماترجعلوش تاني في التشغيلة دي.
   · 429 PerMinute → المفتاح لسه عايش، بس مزنوق دلوقتي. جرّب مفتاح
                     تاني على طول — أرخص من إننا نستنى.
+  · 401 / مفتاح باطل → المفتاح ده مش هيشتغل على أي موديل. علّمه وكمّل
+                    بالباقيين (8 ديسمبر: GEMINI_API_KEY_5 بقى باطل، وكل وظيفة
+                    وقعت عليه كانت بتفشل — 7 من 8 في تشغيلة، و17 في تانية).
 """
 from __future__ import annotations
 
@@ -44,9 +47,17 @@ _TRANSIENT = ("429", "503", "500", "504", "UNAVAILABLE", "DEADLINE_EXCEEDED",
 # 504 DEADLINE_EXCEEDED = المهلة خلصت عند جوجل نفسه (المهلة بتتبعت معاه)
 _TIMEOUT = ("timed out", "Timeout", "DEADLINE_EXCEEDED")
 
+# المفتاح نفسه مرفوض (اتمسح، اتقفل، أو اتنسخ غلط) — مش الطلب
+_INVALID = re.compile(r"\b401\b|UNAUTHENTICATED|API_KEY_INVALID|API key not valid|"
+                      r"API key expired", re.I)
+
 
 def is_transient(msg: str) -> bool:
     return any(c in (msg or "") for c in _TRANSIENT)
+
+
+def is_invalid_key(msg: str) -> bool:
+    return bool(_INVALID.search(msg or ""))
 
 
 def keys() -> list[str]:
@@ -90,6 +101,8 @@ class Pool:
         self._clients: dict[str, object] = {}
         # (مفتاح، موديل) خلصت حصته اليومية
         self._dead: set[tuple[str, str]] = set()
+        # مفاتيح مرفوضة على كل الموديلات
+        self._bad: set[str] = set()
         self.models = _Models(self)
 
     # ── داخلي ──────────────────────────────────────────────────────────
@@ -103,7 +116,9 @@ class Pool:
         return self._clients[key]
 
     def _run(self, model: str, contents, config):
-        live = [k for k in self._keys if (k, model) not in self._dead]
+        live = [k for k in self._keys if k not in self._bad and (k, model) not in self._dead]
+        if not live and all(k in self._bad for k in self._keys):
+            raise RuntimeError(f"401 UNAUTHENTICATED: كل المفاتيح ({len(self._keys)}) مرفوضة")
         if not live:
             # "429 … PerDay" عن قصد: ده الشكل اللي scoring._is_daily_quota
             # وharvest.extract بيعرفوه فينطّوا للموديل اللي بعده. من غيره
@@ -127,6 +142,11 @@ class Pool:
                     self._dead.add((key, model))
                     continue
 
+                # مفتاح باطل: مش هيتصلّح في التشغيلة دي، والباقيين شغالين
+                if is_invalid_key(msg):
+                    self._bad.add(key)
+                    continue
+
                 # الانتظار خلص: الموديل نفسه بطيء دلوقتي، مش المفتاح —
                 # تجربة باقي المفاتيح بتضرب المهلة في 5. اللي فوق يقرر.
                 if any(c in msg for c in _TIMEOUT):
@@ -145,7 +165,7 @@ class Pool:
     # ── للعرض ──────────────────────────────────────────────────────────
 
     def alive(self, model: str) -> int:
-        return sum(1 for k in self._keys if (k, model) not in self._dead)
+        return sum(1 for k in self._keys if k not in self._bad and (k, model) not in self._dead)
 
     def __len__(self) -> int:
         return len(self._keys)

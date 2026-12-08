@@ -406,6 +406,7 @@ def score_job(client, cv_text: str, job: dict,
 PRIORITY = {
     "linkedin_post": 0,     # أعلى تأهيل: 23.5% (وأقرب مصدر للخليج)
     "remoteok": 1,
+    "weworkremotely": 2,    # بورد ريموت زي remoteok؛ جديد 9 ديسمبر، لسه ماتقاسش
     "ashby": 2,
     "workable": 3,
     "greenhouse": 4,

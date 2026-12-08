@@ -171,3 +171,35 @@ def test_exhausted_pool_lets_scoring_fall_to_the_next_model():
     with pytest.raises(RuntimeError) as e:
         p.models.generate_content(model="m", contents="x")
     assert scoring._is_daily_quota(str(e.value))
+
+
+# ── مفتاح باطل ──────────────────────────────────────────────────────────
+
+INVALID = ("401 UNAUTHENTICATED. {'error': {'code': 401, 'message': "
+           "'API keys are not supported by this API.', 'status': 'UNAUTHENTICATED'}}")
+
+
+def test_invalid_key_falls_through_to_a_live_key():
+    """
+    8 ديسمبر: مفتاح باطل في الآخر كان بيوقف الوظيفة بدل ما يعدّيها —
+    7 فشل من 8 في تشغيلة واحدة والأربع مفاتيح التانيين شغالين.
+    """
+    p = pool_with(["bad", "good"], {"bad": INVALID})
+    assert p.models.generate_content(model="m", contents="x") == "ok:good"
+
+
+def test_invalid_key_is_dropped_for_every_model():
+    p = pool_with(["bad", "good"], {"bad": INVALID})
+    p.models.generate_content(model="m1", contents="x")
+    p.models.generate_content(model="m2", contents="x")
+    assert p._clients["bad"].calls == 1
+    assert p.alive("m2") == 1
+
+
+def test_all_keys_invalid_says_so():
+    """كل المفاتيح مرفوضة مش "الحصة خلصت" — الرسالة لازم تقول كده."""
+    p = pool_with(["a", "b"], {"a": INVALID, "b": INVALID})
+    with pytest.raises(RuntimeError, match="401"):
+        p.models.generate_content(model="m", contents="x")
+    with pytest.raises(RuntimeError, match="مرفوضة"):
+        p.models.generate_content(model="m", contents="x")

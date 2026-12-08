@@ -14,7 +14,9 @@
 from __future__ import annotations
 
 import re
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 import requests
 
@@ -140,6 +142,74 @@ def fetch_jobicy(*_) -> list[Job]:
     return out
 
 
+def _rss_date(v: str | None) -> str | None:
+    if not v:
+        return None
+    try:
+        return parsedate_to_datetime(v).isoformat()
+    except Exception:
+        return None
+
+
+# الفيد العام فيه آخر 100 وظيفة من كل الأقسام، والبرمجة لوحدها 25 بس
+# وأقدم (9 ديسمبر: أحدث وظيفة فيه من 18 نوفمبر). الاتنين، والمكرر بيتشال.
+WWR_FEEDS = (
+    "https://weworkremotely.com/remote-jobs.rss",
+    "https://weworkremotely.com/categories/remote-programming-jobs.rss",
+)
+
+
+def parse_wwr(xml: bytes) -> list[Job]:
+    out = []
+    for it in ET.fromstring(xml).findall("./channel/item"):
+        def tx(tag: str) -> str:
+            return (it.findtext(tag) or "").strip()
+        # العنوان "الشركة: الوظيفة" — الفيد مالوش حقل للشركة
+        company, _, title = tx("title").partition(": ")
+        if not title:
+            continue
+        link = tx("link").split("?")[0]
+        loc = tx("region") or "Anywhere"
+        out.append(Job(
+            company_name=company.strip(),
+            ats="weworkremotely", external_id=(tx("guid") or link).rstrip("/").rsplit("/", 1)[-1],
+            title=title.strip(),
+            location=loc, remote_type=_remote(loc),
+            description=_strip_html(tx("description")),
+            url=link, posted_at=_rss_date(tx("pubDate")),
+        ))
+    return out
+
+
+def fetch_weworkremotely(*_) -> list[Job]:
+    seen, out = set(), []
+    for url in WWR_FEEDS:
+        r = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
+        r.raise_for_status()
+        for j in parse_wwr(r.content):
+            if j.external_id not in seen:
+                seen.add(j.external_id)
+                out.append(j)
+    return out
+
+
+def fetch_workingnomads(*_) -> list[Job]:
+    out = []
+    for j in _get("https://www.workingnomads.com/api/exposed_jobs/"):
+        loc = (j.get("location") or "").strip() or "Anywhere"
+        url = j.get("url") or ""
+        out.append(Job(
+            company_name=(j.get("company_name") or "").strip(),
+            # مفيش id: الرقم في اللينك (/job/go/2082294/) ثابت لكل وظيفة
+            ats="workingnomads", external_id=url.rstrip("/").rsplit("/", 1)[-1] or url,
+            title=(j.get("title") or "").strip(),
+            location=loc, remote_type=_remote(loc),
+            description=_strip_html(j.get("description")),
+            url=url, posted_at=_iso(j.get("pub_date")),
+        ))
+    return out
+
+
 def fetch_themuse(*_) -> list[Job]:
     out = []
     for page in (1, 2):
@@ -174,6 +244,8 @@ AGGREGATORS = {
     "remoteok": fetch_remoteok,
     "himalayas": fetch_himalayas,
     "jobicy": fetch_jobicy,
+    "weworkremotely": fetch_weworkremotely,     # 9 ديسمبر، لسه ماتقاسش
+    "workingnomads": fetch_workingnomads,       # 9 ديسمبر، لسه ماتقاسش
 }
 
 
