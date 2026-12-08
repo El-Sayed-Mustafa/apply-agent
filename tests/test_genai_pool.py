@@ -203,3 +203,18 @@ def test_all_keys_invalid_says_so():
         p.models.generate_content(model="m", contents="x")
     with pytest.raises(RuntimeError, match="مرفوضة"):
         p.models.generate_content(model="m", contents="x")
+
+
+def test_quota_out_plus_invalid_key_still_says_per_day():
+    """
+    9 ديسمبر على الـPC: الأربع مفاتيح الشغالين خلصوا حصتهم على موديل،
+    والباطل كان الأخير — النداء رمى 401 بدل "PerDay"، فالتقييم مانطّش
+    للموديل اللي بعده والوظيفة فشلت.
+    """
+    p = pool_with(["a", "bad"], {"a": DAILY, "bad": INVALID})
+    with pytest.raises(RuntimeError, match="PerDay"):
+        p.models.generate_content(model="m", contents="x")
+    # والمفتاح الباطل اتعلّم: النداء الجاي على موديل تاني مابيجربهوش
+    p._clients["a"].script = {}
+    assert p.models.generate_content(model="m2", contents="x") == "ok:a"
+    assert p._clients["bad"].calls == 1

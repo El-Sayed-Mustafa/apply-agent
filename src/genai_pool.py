@@ -115,19 +115,25 @@ class Pool:
                 api_key=key, http_options=types.HttpOptions(timeout=TIMEOUT_MS))
         return self._clients[key]
 
+    def _live(self, model: str) -> list[str]:
+        return [k for k in self._keys if k not in self._bad and (k, model) not in self._dead]
+
+    def _no_live_key(self, model: str) -> RuntimeError:
+        if all(k in self._bad for k in self._keys):
+            return RuntimeError(f"401 UNAUTHENTICATED: كل المفاتيح ({len(self._keys)}) مرفوضة")
+        return RuntimeError(
+            f"429 RESOURCE_EXHAUSTED PerDay: كل المفاتيح ({len(self._keys)}) "
+            f"خلصت حصتها اليومية على {model}")
+
     def _run(self, model: str, contents, config):
-        live = [k for k in self._keys if k not in self._bad and (k, model) not in self._dead]
-        if not live and all(k in self._bad for k in self._keys):
-            raise RuntimeError(f"401 UNAUTHENTICATED: كل المفاتيح ({len(self._keys)}) مرفوضة")
+        live = self._live(model)
         if not live:
             # "429 … PerDay" عن قصد: ده الشكل اللي scoring._is_daily_quota
             # وharvest.extract بيعرفوه فينطّوا للموديل اللي بعده. من غيره
             # الرسالة كانت بتتقرا "غلط دائم" والوظيفة بتفشل من غير ما
             # تتجرب على باقي الموديلات (GitHub، 17 نوفمبر: 17 فشل من 20
             # والموديلين التانيين لسه فيهم حصة).
-            raise RuntimeError(
-                f"429 RESOURCE_EXHAUSTED PerDay: كل المفاتيح ({len(self._keys)}) "
-                f"خلصت حصتها اليومية على {model}")
+            raise self._no_live_key(model)
 
         last: Exception | None = None
         for key in live:
@@ -160,6 +166,12 @@ class Pool:
                 raise
 
         assert last is not None
+        # الدورة خلّصت كل المفاتيح: لو مفيش ولا واحد عايش للموديل ده،
+        # قول "الحصة خلصت" مش آخر غلط — وإلا مفتاح باطل في الآخر بيخبّي
+        # إن الباقيين خلصوا، والتقييم مابينطّش للموديل اللي بعده
+        # (9 ديسمبر على الـPC: الأربعة خلصوا على 3.6-flash والوظيفة فشلت بـ401).
+        if not self._live(model):
+            raise self._no_live_key(model) from last
         raise last
 
     # ── للعرض ──────────────────────────────────────────────────────────
