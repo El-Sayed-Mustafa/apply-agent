@@ -120,6 +120,12 @@ def _parse_card(item: dict) -> tuple[str, str]:
         if not company and lines and not WF_MODE.match(lines[0]):
             company = lines[0]
         return company[:120], location[:120]
+    if site == "bayt" and " | " in title:
+        # العنوان نفسه ساعات "AI Engineer | AI Lab": الكارت بيتقسم عند "|"
+        # فأول سطر بقى "AI Engineer" واتسجّل شركة (24 من 453، 9 ديسمبر)
+        head, rest = (p.strip() for p in title.split(" | ", 1))
+        lines = [l for l in lines if l not in (head, rest)]
+        company = company or rest.split(" | ")[0].strip()
     if site == "bayt" and lines:
         # "Title | Company | Summary: ..."
         company = company or lines[0]

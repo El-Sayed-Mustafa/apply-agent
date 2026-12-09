@@ -343,3 +343,18 @@ def test_ai_hiring_posters_are_remembered_for_following(tmp_path):
     assert set(data) == {"https://www.linkedin.com/in/yogesh44", "https://www.linkedin.com/company/jobs-me"}
     assert data["https://www.linkedin.com/in/yogesh44"]["n"] == 2
     assert data["https://www.linkedin.com/in/yogesh44"]["url"] == "https://www.linkedin.com/in/yogesh44/"
+
+
+# ── سطر "فلان likes this" (25 نوفمبر) ───────────────────────────────────
+
+def test_a_like_line_is_not_the_author():
+    raw = ("Feed post\nAlaa Boghdady likes this\nMike Fralick\n • 3rd+\n"
+           "Head of Talent\n2d\nFollow\nHiring AI Engineer in Riyadh.")
+    author, body = harvest.clean(raw)
+    assert author == "Mike Fralick"
+    assert "likes this" not in body
+    assert harvest.social(raw)
+
+
+def test_a_normal_post_is_not_social():
+    assert not harvest.social("Feed post\nMike Fralick\n2d\nHiring AI Engineer.")

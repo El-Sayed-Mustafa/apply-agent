@@ -95,9 +95,11 @@ def test_one_company_once_per_run():
     وتتابع تلات مرات. اتقاس: ElevenLabs و Cohere ظهروا 3 مرات كل
     واحد في أول معاينة.
     """
-    import inspect
-    src = inspect.getsource(engage.run)
-    assert "picked" in src and "picked.add" in src
+    jobs = [{"company_name": "Cohere", "title": "ML Engineer"},
+            {"company_name": "cohere", "title": "AI Engineer"},
+            {"company_name": "ElevenLabs", "title": "AI Engineer"}]
+    plan = engage.plan_companies(jobs, {"companies": {}}, 8)
+    assert [j["company_name"] for j in plan] == ["Cohere", "ElevenLabs"]
 
 
 # ── تحديد الشركة ────────────────────────────────────────────────────────
@@ -180,3 +182,78 @@ def test_posters_plan_skips_followed_and_takes_newest(tmp_path):
     assert [v["name"] for v in engage.posters_plan(state, 5, path)] == ["B", "A"]
     assert engage.posters_plan(state, 0, path) == []
     assert engage.DAILY_PEOPLE == 20
+
+
+# ── الخانات اليومية مش للي مالوش صفحة (9 ديسمبر) ────────────────────────
+
+def _job(name, **kw):
+    return {"company_name": name, "title": kw.pop("title", "AI Engineer"),
+            "ats": kw.pop("ats", "wellfound"), "description": kw.pop("description", ""), **kw}
+
+
+def test_a_company_without_a_page_does_not_take_the_slot_again():
+    """\n    9 ديسمبر: التمانية فشلوا بـ"مفيش مطابقة"، ونفس التمانية كل يوم لأن\n    الفشل ماكانش بيتسجّل — شركات جديدة ماكانتش بتاخد دورها.\n    """
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
+    state = {"companies": {}, "missed": {"brenin technologies": {"at": now, "why": engage.NO_MATCH}}}
+    plan = engage.plan_companies([_job("Brenin Technologies"), _job("TensorPass")], state, 1)
+    assert [j["company_name"] for j in plan] == ["TensorPass"]
+
+
+def test_a_missed_company_is_tried_again_after_a_month():
+    from datetime import datetime, timedelta, timezone
+    old = (datetime.now(timezone.utc) - timedelta(days=engage.MISS_DAYS + 1)).isoformat()
+    state = {"companies": {}, "missed": {"brenin technologies": {"at": old, "why": engage.NO_MATCH}}}
+    assert engage.plan_companies([_job("Brenin Technologies")], state, 8)
+
+
+def test_only_a_real_miss_is_remembered_not_a_network_error():
+    assert engage.is_permanent_miss(engage.NO_MATCH)
+    assert engage.is_permanent_miss(f"{engage.AMBIGUOUS} 3 شركة بنفس الاسم، مفيش وحدة واضحة")
+    assert not engage.is_permanent_miss("Timeout 45000ms exceeded")
+    assert not engage.is_permanent_miss("قراءة: Execution context was destroyed")
+
+
+def test_old_state_without_missed_still_plans():
+    assert engage.plan_companies([_job("TensorPass")], {"companies": {}}, 8)
+
+
+@pytest.mark.parametrize("job", [
+    _job("Alaa Boghdady likes this", ats="linkedin_post"),
+    _job("Tamer Omar, MBA, PMP", ats="linkedin_post",
+         description="Hiring.\nنشره على لينكدإن: Tamer Omar, MBA, PMP"),
+    _job("AI Engineer", title="AI Engineer", ats="bayt"),
+    _job("Client of MigrationIT", ats="naukrigulf"),
+    _job("Confidential", ats="wuzzuf"),
+    _job(""),
+])
+def test_names_that_are_not_companies_are_skipped(job):
+    """الشركة ناقصة فاتحط اسم الناشر، أو سطر لايك، أو المسمى نفسه — مش شركة."""
+    assert engage.skip_reason(job, {"companies": {}})
+
+
+def test_a_post_that_names_its_company_still_counts():
+    j = _job("BugXtract", ats="linkedin_post",
+             description="Hiring.\nنشره على لينكدإن: Bassel Ahmed")
+    assert engage.skip_reason(j, {"companies": {}}) == ""
+
+
+@pytest.mark.parametrize("raw,clean", [
+    ("Kendis - Scaling Agile Platform", "Kendis"),
+    ("LearnTube.ai (backed by Google)", "LearnTube.ai"),
+    ("Artha Labs (part of Attention Tag)", "Artha Labs"),
+    ("Brenin Technologies", "Brenin Technologies"),
+    ("Coca-Cola", "Coca-Cola"),
+])
+def test_search_uses_the_name_without_the_tagline(raw, clean):
+    assert engage.search_name(raw) == clean
+
+
+def test_match_on_the_cleaned_name():
+    hits = [_hit("kendis-io", "Kendis"), _hit("kendis-shop", "Kendis Shop")]
+    assert engage.match(hits, "Kendis - Scaling Agile Platform") == ("kendis-io", "")
+
+
+def test_match_never_takes_a_near_name():
+    """MiPrep AI رجّع iPrep.Ai بس (اتقاس 9 ديسمبر) — شركة تانية."""
+    assert engage.match([_hit("iprepai", "iPrep.Ai")], "MiPrep AI") == ("", engage.NO_MATCH)

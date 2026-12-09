@@ -209,10 +209,26 @@ NOISE = re.compile(
     r"\s*•\s*(?:1st|2nd|3rd\+?)|see more|…\s*more|show more)\s*$", re.I)
 
 
+# "فلان likes this" فوق منشور حد تاني اتفاعل معاه. ده مش الكاتب: 25 نوفمبر
+# الشركة اتسجّلت "Alaa Boghdady likes this"، وأول لينك /in/ في الكارت
+# بيبقى بتاع اللي عمل لايك مش اللي نشر.
+SOCIAL = re.compile(r"\b(?:likes?|loves?|celebrates?|supports?|finds|"
+                    r"commented on|reposted|is curious about)\b.*\bthis$", re.I)
+
+
+def social(raw: str) -> bool:
+    """المنشور ظاهر لأن حد من شبكتك اتفاعل معاه — لينك الناشر مش مضمون."""
+    lines = [x.strip() for x in (raw or "").split("\n")]
+    lines = [x for x in lines if x and not NOISE.match(x)]
+    return bool(lines) and bool(SOCIAL.search(lines[0]))
+
+
 def clean(raw: str) -> tuple[str, str]:
     """رجّع (اسم الكاتب، نص المنشور) بعد شيل سطور الواجهة."""
     lines = [x.strip() for x in (raw or "").split("\n")]
     lines = [x for x in lines if x and not NOISE.match(x)]
+    if lines and SOCIAL.search(lines[0]):
+        lines = lines[1:]
     author = lines[0] if lines else ""
     body = " ".join(lines[1:])
     return author[:80], re.sub(r"\s+", " ", body)[:4000]
@@ -322,7 +338,8 @@ def collect_feed(page, scrolls: int = FEED_SCROLLS) -> list[dict]:
                 author, body = clean(p["text"])
                 if len(body) < MIN_CHARS or body[:160].lower() in found:
                     continue
-                found[body[:160].lower()] = {"author": author, "author_url": p["who_url"],
+                found[body[:160].lower()] = {"author": author,
+                                             "author_url": "" if social(p["text"]) else p["who_url"],
                                              "post_url": post_link(p, blob),
                                              "links": p["links"], "text": body, "query": "feed"}
             scroll(page)
@@ -385,7 +402,7 @@ def _collect(page, queries, want, per_query, found, wire) -> list[dict]:
                 got += 1
                 found[key] = {
                     "author": author,
-                    "author_url": p["who_url"],
+                    "author_url": "" if social(p["text"]) else p["who_url"],
                     "post_url": post_link(p, blob),
                     "links": p["links"],
                     "text": body,

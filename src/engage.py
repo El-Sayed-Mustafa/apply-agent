@@ -115,7 +115,7 @@ def targets(db) -> list[dict]:
     out = []
     for i in range(0, len(ids), 100):
         rows = (db.table("jobs")
-                .select("id,ats,company_name,title,url")
+                .select("id,ats,company_name,title,url,description")
                 .in_("id", ids[i:i + 100]).execute().data)
         for r in rows:
             r["score"] = best.get(r["id"], 0)
@@ -153,6 +153,90 @@ def norm(name: str) -> str:
     return re.sub(r"[^a-z0-9؀-ۿ]", "", (name or "").lower())
 
 
+def search_name(name: str) -> str:
+    """
+    اسم الشركة من غير الوصف اللي المواقع بتلزقه فيه: "Kendis - Scaling
+    Agile Platform" و"LearnTube.ai (backed by Google)" (Wellfound، 9 ديسمبر).
+    البحث بالاسم كله مابيلاقيش حاجة، والمطابقة بالظبط بتفشل.
+    """
+    s = re.sub(r"\s*[(\[].*?[)\]]", "", name or "")
+    s = re.split(r"\s+[-–—|:]\s+", s)[0]
+    return s.strip() or (name or "").strip()
+
+
+# ── مين مايتدوّرش عليه ──────────────────────────────────────────────────
+#
+# 9 ديسمبر: التمانية كلهم فشلوا بـ"مفيش مطابقة"، وكل يوم نفس التمانية —
+# الفشل ماكانش بيتسجّل، فأعلى الوظايف تقييمًا كانت بتاخد الخانات كل يوم
+# والشركات الجديدة ماتجيش دورها. البحث نفسه كان شغال (TensorPass لقاها):
+# Brenin Technologies وSMART VISIONS مالهمش صفحة على لينكدإن أصلاً.
+
+NO_MATCH = "مفيش مطابقة بالاسم"
+AMBIGUOUS = "⚠"
+MISS_DAYS = 30          # الشركة الجديدة ممكن تعمل صفحة — نجرّب تاني بعد شهر
+
+# سطر "فلان likes this" فوق المنشور مش اسم الناشر (harvest.SOCIAL)
+_SOCIAL = re.compile(r"\b(?:likes?|loves?|celebrates?|supports?|finds|"
+                     r"commented on|reposted|is curious about)\b.*\bthis$", re.I)
+# "Confidential" (Wuzzuf) و"Client of MigrationIT" (Naukrigulf): مفيش شركة ندوّر عليها
+_HIDDEN = re.compile(r"(?:confidential|undisclosed|client of|our client|a client|stealth)", re.I)
+_POSTER = re.compile(r"نشره على لينكدإن: *(.+)")
+
+
+def is_permanent_miss(note: str) -> bool:
+    """مفيش صفحة أو في كذا وحدة بنفس الاسم — مش خطأ شبكة يتعاد بكرة."""
+    return note.startswith(NO_MATCH) or note.startswith(AMBIGUOUS)
+
+
+def skip_reason(j: dict, state: dict, now: datetime | None = None) -> str:
+    """ليه الوظيفة دي مش هتاخد خانة شركة النهاردة. فاضي = تاخد."""
+    name = (j.get("company_name") or "").strip()
+    key = name.lower()
+    if not key:
+        return "من غير اسم شركة"
+    if key in state.get("companies", {}):
+        return "متابَعة"
+    miss = state.get("missed", {}).get(key)
+    if miss:
+        now = now or datetime.now(timezone.utc)
+        try:
+            age = (now - datetime.fromisoformat(miss["at"])).days
+        except Exception:
+            age = 0
+        if age < MISS_DAYS:
+            return "مالهاش صفحة واضحة"
+    if _SOCIAL.search(name):
+        return "سطر تفاعل مش شركة"
+    if _HIDDEN.match(name):
+        return "الشركة مخفية"
+    if key == (j.get("title") or "").strip().lower():
+        return "الاسم هو المسمى الوظيفي"
+    if j.get("ats") == "linkedin_post":
+        # الشركة ناقصة في المنشور فاتحط اسم الناشر (harvest.to_job).
+        # ده شخص — ومتابعة الناشرين ليها خطوتها (posters_plan).
+        m = _POSTER.search(j.get("description") or "")
+        if m and m.group(1).strip().lower() == key:
+            return "اسم الناشر مش شركة"
+    return ""
+
+
+def plan_companies(jobs: list[dict], state: dict, room: int) -> list[dict]:
+    """
+    الشركة الواحدة مرة واحدة. من غير `picked`، شركة عندها تلات
+    وظايف عالية بتاخد تلات خانات من الثمانية — وبتتابع تلات مرات.
+    """
+    plan, picked = [], set()
+    for j in jobs:
+        if len(plan) >= max(room, 0):
+            break
+        key = (j.get("company_name") or "").strip().lower()
+        if key in picked or skip_reason(j, state):
+            continue
+        picked.add(key)
+        plan.append(j)
+    return plan
+
+
 def find_company(page, name: str) -> tuple[str, str]:
     """
     دوّر على الشركة بالاسم. رجّع (المعرّف، ملاحظة).
@@ -165,7 +249,7 @@ def find_company(page, name: str) -> tuple[str, str]:
     import urllib.parse
     try:
         page.goto(f"{BASE}/search/results/companies/?keywords="
-                  + urllib.parse.quote(name),
+                  + urllib.parse.quote(search_name(name)),
                   wait_until="domcontentloaded", timeout=45_000)
     except Exception as exc:
         return "", str(exc)[:50]
@@ -177,10 +261,15 @@ def find_company(page, name: str) -> tuple[str, str]:
     except Exception as exc:
         return "", f"قراءة: {exc}"[:50]
 
-    want = norm(name)
+    return match(hits, name)
+
+
+def match(hits: list[dict], name: str) -> tuple[str, str]:
+    """اختار من نتايج البحث. فاضي + ملاحظة لو مفيش وحدة أكيدة."""
+    want = norm(search_name(name))
     exact = [h for h in hits if norm(h["name"]) == want]
     if not exact:
-        return "", "مفيش مطابقة بالاسم"
+        return "", NO_MATCH
 
     # الاسم المعروض مش كفاية. البحث عن "moss" رجّع 5 شركات كلها
     # اسمها المطبَّع "moss"، وأولاهم `mossconstruct` — شركة
@@ -193,7 +282,7 @@ def find_company(page, name: str) -> tuple[str, str]:
     if len(exact) > 1:
         # مفيش معرّف نضيف ومطابقات كتير — التخمين هنا بيتابع
         # شركة تانية باسمه. أرخص إننا نسيبها.
-        return "", f"⚠ {len(exact)} شركة بنفس الاسم، مفيش وحدة واضحة"
+        return "", f"{AMBIGUOUS} {len(exact)} شركة بنفس الاسم، مفيش وحدة واضحة"
 
     return exact[0]["slug"], ""
 
@@ -356,17 +445,7 @@ def run(send: bool = False) -> dict:
     print(f"🎯 {len(jobs)} وظيفة فوق {MIN_SCORE}"
           f" · متاح النهاردة: {room_c} شركة، {room_p} شخص\n")
 
-    # الشركة الواحدة مرة واحدة. من غير `picked`، شركة عندها تلات
-    # وظايف عالية بتاخد تلات خانات من الثمانية — وبتتابع تلات مرات.
-    plan, picked = [], set()
-    for j in jobs:
-        if len(plan) >= max(room_c, 0):
-            break
-        key = (j["company_name"] or "").strip().lower()
-        if not key or key in state["companies"] or key in picked:
-            continue
-        picked.add(key)
-        plan.append(j)
+    plan = plan_companies(jobs, state, room_c)
 
     for j in plan:
         print(f"   {j['score']:>3}  {(j['company_name'] or '—')[:26]:<28}"
@@ -402,6 +481,13 @@ def run(send: bool = False) -> dict:
                 if not slug:
                     print(f"   ✗ {(j['company_name'] or '—')[:24]:<26}"
                           f"{note or 'مالقيتش صفحة الشركة'}")
+                    if is_permanent_miss(note):
+                        # ماتاخدش خانة بكرة تاني (MISS_DAYS)
+                        state.setdefault("missed", {})[
+                            (j["company_name"] or "").strip().lower()] = {
+                            "at": datetime.now(timezone.utc).isoformat(),
+                            "why": note}
+                        store(state)
                     continue
                 ok, why = follow_company(page, slug)
                 # المعرّف بيتسجّل مش الاسم بس. بعد حادثة

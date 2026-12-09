@@ -177,3 +177,12 @@ def test_same_fingerprint_twice_in_one_page_is_saved_once(tmp_path, monkeypatch)
         {"url": "https://wellfound.com/jobs/2-ai-engineer", "title": "AI Engineer", "card": card}]}
     r = sitejobs.ingest_pages(page, dry=True, quiet=True)
     assert r["sites"]["wellfound"]["read"] == 1
+
+
+def test_bayt_title_with_the_company_in_it():
+    # 9 ديسمبر: 24 وظيفة Bayt اتسجّلت شركتها "AI Engineer" — المسمى نفسه
+    j = sitejobs.to_job({"site": "bayt", "url": "https://www.bayt.com/en/saudi-arabia/jobs/ai-engineer-ai-lab-75531646/",
+                         "title": "AI Engineer | AI Lab",
+                         "card": "AI Engineer | AI Lab\nRiyadh, Saudi Arabia\nSummary: build agents"})
+    assert j.company_name == "AI Lab"
+    assert "Saudi Arabia" in j.location
