@@ -317,3 +317,10 @@ def test_any_country_passes_when_the_employer_sponsors():
     silent = type("J", (), {"title": "AI Engineer", "location": "Austin, United States",
                             "remote_type": "onsite", "description": "Great team."})()
     assert not targeting.evaluate(silent).eligible
+
+
+@pytest.mark.parametrize("title", ["Senior Backend Developer (Python)", "Senior Back-end Developer",
+                                   "Python Developer", "Python Software Engineer"])
+def test_python_and_backend_developer_titles_match(title):
+    """11 ديسمبر: كانوا بيترموا لأن القايمة فيها "Backend Engineer" بس."""
+    assert targeting.matches_role(title)

@@ -99,6 +99,9 @@ roles:
     - "data\\s+(?:engineer|scientist|analyst|platform)"
     - "automation\\s+engineer"
     - "backend\\s+engineer"
+    # 11 ديسمبر: "Senior Backend Developer (Python)" و"Back-end Developer" كانوا بيترموا
+    - "(?:back[\\s-]?end|python)\\s+(?:developer|engineer)"
+    - "\\bpython\\b"
     - "software\\s+engineer"
     - "platform\\s+engineer"
     - "solutions?\\s+(?:engineer|architect)"
