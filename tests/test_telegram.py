@@ -194,3 +194,23 @@ def test_callback_pattern_matches_edge_function(data, ok):
     """
     import re as _re
     assert bool(_re.fullmatch(r"([asl]):(\d{1,12})", data)) is ok
+
+
+def test_unsent_sees_every_fresh_high_score_not_just_the_top_200(monkeypatch):
+    """
+    11 ديسمبر: الاستعلام كان أعلى 200 تقييم من الأول. 592 فوق 70، فأقل
+    واحد جوّه الـ200 كان 85 — وظايف 70–84 الجديدة عمرها ما اتبعتت.
+    """
+    from src import notify, scoring
+    from tests.test_scoring import _DB
+    v = scoring.SCORER_VERSION
+    old = [{"job_id": i, "score_final": 95, "scorer_version": v, "created_at": "2026-11-01"}
+           for i in range(1, 251)]
+    new = [{"job_id": 900, "score_final": 74, "scorer_version": v, "created_at": "2999-01-01"},
+           {"job_id": 901, "score_final": 88, "scorer_version": v, "created_at": "2999-01-01"}]
+    jobs = [{"id": i, "company_name": f"C{i}", "title": f"T{i}", "location": "Dubai",
+             "remote_type": "onsite", "url": "u"} for i in (900, 901)]
+    db = _DB(scores=old + new, jobs=jobs,
+             deliveries=[{"job_id": i, "channel": "telegram"} for i in range(1, 251)])
+    got = [x["job"]["id"] for x in notify.unsent(db, 10)]
+    assert got == [901, 900]

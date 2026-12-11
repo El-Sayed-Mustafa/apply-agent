@@ -34,6 +34,9 @@ MAX_PER_RUN = int(os.getenv("NOTIFY_MAX_PER_RUN", "5"))
 
 PACE = 1.5      # ثانية بين الرسايل — تليجرام بيخنق الإرسال السريع
 
+# الوظيفة اللي اتقيّمت من أكتر من كده ومااتبعتتش، غالبًا اتقفلت
+FRESH_DAYS = int(os.getenv("NOTIFY_FRESH_DAYS", "14"))
+
 
 def unsent(db, limit: int) -> list[dict]:
     """
@@ -44,17 +47,25 @@ def unsent(db, limit: int) -> list[dict]:
     """
     from . import scoring
 
-    rows = db.table("scores") \
-        .select("job_id,score_initial,score_final,verdict,matched,gaps,reasoning") \
-        .eq("scorer_version", scoring.SCORER_VERSION) \
-        .gte("score_final", MIN_SCORE) \
-        .order("score_final", desc=True).limit(200).execute().data
+    # آخر FRESH_DAYS يوم، كلهم (بالصفحات). قبل 11 ديسمبر كان "أعلى 200
+    # تقييم من الأول" — ولما اللي فوق 70 عدّوا 592، أقل واحد جوّه الـ200
+    # بقى 85: أي وظيفة جديدة من 70 لـ84 عمرها ما اتبعتت (37 من 45 من 4
+    # ديسمبر).
+    from datetime import datetime, timedelta, timezone
+    since = (datetime.now(timezone.utc) - timedelta(days=FRESH_DAYS)).isoformat()
+    rows = scoring._all(lambda: db.table("scores")
+                        .select("job_id,score_initial,score_final,verdict,matched,gaps,reasoning")
+                        .eq("scorer_version", scoring.SCORER_VERSION)
+                        .gte("score_final", MIN_SCORE)
+                        .gte("created_at", since)
+                        .order("job_id"))
     if not rows:
         return []
+    rows.sort(key=lambda r: r["score_final"] or 0, reverse=True)
 
-    sent = {d["job_id"] for d in
-            db.table("deliveries").select("job_id")
-            .eq("channel", "telegram").execute().data}
+    sent = {d["job_id"] for d in scoring._all(
+        lambda: db.table("deliveries").select("job_id")
+        .eq("channel", "telegram").order("job_id"))}
 
     fresh = [r for r in rows if r["job_id"] not in sent]
     if not fresh:

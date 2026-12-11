@@ -17,6 +17,9 @@ if not exist "%D%" mkdir "%D%"
 del /q "%D%\*.log" 2>nul
 
 echo [%date% %time%] start > "%D%\0-run.log"
+REM Get fixes pushed from the other machine first (fast-forward only: never
+REM overwrites local work; if it cannot, the run goes on with what is here).
+git pull --ff-only >> "%D%\0-run.log" 2>&1
 call :step 1-jobboard  -m src.jobboard
 call :step 2-harvest   -m src.harvest
 call :step 4-score     -m src.score --limit 40
