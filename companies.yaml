@@ -86,6 +86,93 @@ companies:
     tier: 2
 
   # ═══════════════════════════════════════════════════════════════
+  # شركات AI data — من قايمة Grace Gong "On My Radar" رقم 373 (12 ديسمبر)
+  # اللي اتحلّت بس. Databricks وProlific وEncord وRoboflow كانوا عندنا.
+  # مالقيناش لوحة لـ: Genrobot · micro1 · Mecka · Ropedia · Ocient ·
+  # Arango · Nimble · WEKA · Fleet AI (greenhouse/fleet شركة تانية).
+  # ═══════════════════════════════════════════════════════════════
+
+  - name: Trajectory AI
+    ats: ashby
+    token: trajectory
+    tier: 2
+
+  - name: Firecrawl
+    ats: ashby
+    token: firecrawl
+    tier: 2
+
+  - name: LanceDB
+    ats: ashby
+    token: lancedb
+    tier: 2
+
+  - name: AfterQuery
+    ats: ashby
+    token: afterquery
+    tier: 2
+
+  - name: Maxinsights
+    ats: ashby
+    token: maxinsights
+    tier: 2
+
+  - name: SuperAnnotate
+    ats: lever
+    token: superannotate
+    tier: 2
+
+  - name: Braintrust Data
+    ats: ashby
+    token: braintrust
+    tier: 2
+
+  - name: Toloka
+    ats: greenhouse
+    token: toloka
+    tier: 2
+
+  - name: Snorkel AI
+    ats: greenhouse
+    token: snorkelai
+    tier: 2
+
+  - name: DatologyAI
+    ats: ashby
+    token: datologyai
+    tier: 2
+
+  - name: Chalk
+    ats: ashby
+    token: chalk
+    tier: 2
+
+  - name: Adaption Labs
+    ats: ashby
+    token: adaption
+    tier: 2
+
+  - name: MinIO
+    ats: greenhouse
+    token: minio
+    tier: 2
+
+  - name: Acceldata
+    ats: lever
+    token: acceldata
+    tier: 2
+
+  - name: Lightning AI
+    ats: greenhouse
+    token: lightningai
+    tier: 2
+
+  - name: Nexla
+    ats: greenhouse
+    token: nexla
+    tier: 2
+
+  # ═══════════════════════════════════════════════════════════════
   # لسه محتاجة بحث يدوي (F12 على صفحة التوظيف):
   #   Tabby · Qashio · SiFi · Rasan · Bayzat · Riyadh Air
   #   Master Works · Nana · Salla · Zid · Unifonic
