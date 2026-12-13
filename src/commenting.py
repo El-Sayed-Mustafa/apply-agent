@@ -25,6 +25,7 @@ import time
 from google.genai import types
 
 from . import genai_pool
+from .humanizer import humanize as _hz
 from .scoring import API_RETRIES, MODELS, _is_daily_quota, _retry_delay
 
 MAX_WORDS = int(os.getenv("COMMENT_MAX_WORDS", "13"))
@@ -51,7 +52,9 @@ WHAT MAKES IT WORK:
 
 NEVER:
 - "Great post" · "Thanks for sharing" · "Well said" · "Insightful"
-- Emoji, hashtags, links, @mentions
+- Emoji, hashtags, links, @mentions, dashes (— or –)
+- AI words: leverage, delve, robust, seamless, crucial, game-changer, journey
+- "It's not just X, it's Y" or any list of three
 - Advice, correction, or selling anything
 - Asking a question the post already answers
 
@@ -85,6 +88,26 @@ def is_arabic(text: str) -> bool:
     return ar > max(len(text or "") * 0.15, 3)
 
 
+# ── الـhumanizer (src/humanizer، من linkedin-agent-skill) ───────────────
+# الكومنت قصير والناس بتقراه بالراحة، فعلامة AI واحدة بتبان. فيه نوعين:
+#   حروف مخفية وشرط طويلة (—)  → بتتشال لوحدها في clean()
+#   كلمة من القاموس أو شكل آلي  → الكومنت بيترفض في check(): الاستبدال
+#   الأوتوماتيك بيبوّظ الجملة، والرفض أرخص (مفيش إعادة محاولة أصلاً)
+LEX = _hz.load_lexicon()
+# كلمات في القاموس بس ليها معنى تقني حقيقي في بوستات الـAI
+SLOP_ALLOWED = {"ecosystem"}
+
+
+def ai_tells(body: str) -> list[str]:
+    """كلمات وأشكال الـAI اللي في الكومنت. فاضية = نضيف."""
+    text, _ = _hz.protect_urls(body or "")
+    _, lexical = _hz.pass_lexical(text, LEX)
+    found = [h["find"] for h in lexical if h["find"].lower() not in SLOP_ALLOWED]
+    found += [s["name"] for s in _hz.scan_structures(text, LEX)
+              if not s["name"].startswith("Uniform sentence")]
+    return found
+
+
 def check(body: str, lang: str) -> tuple[bool, str]:
     """
     القواعد. كل واحدة اتكتبت لأنها بتظهر فعلاً في مخرجات الموديل.
@@ -110,6 +133,9 @@ def check(body: str, lang: str) -> tuple[bool, str]:
         return False, "عبارة فاضية"
     if b.count("?") > 1:
         return False, "أكتر من سؤال"
+    tells = ai_tells(b)
+    if tells:
+        return False, "شكله AI: " + ", ".join(tells[:3])
 
     # اللغة لازم تطابق المنشور. كومنت إنجليزي على منشور عربي شكله آلي.
     if lang == "ar" and not is_arabic(b):
@@ -121,8 +147,16 @@ def check(body: str, lang: str) -> tuple[bool, str]:
 
 
 def clean(raw: str) -> str:
-    """شيل علامات الاقتباس والمسافات اللي الموديل بيلفّ بيها رده."""
-    b = re.sub(r"\s+", " ", (raw or "").strip())
+    """
+    شيل علامات الاقتباس والمسافات اللي الموديل بيلفّ بيها رده، والحروف
+    المخفية، والشرط الطويلة (— بتبقى ,) والاقتباسات المعقوفة.
+    """
+    b, urls = _hz.protect_urls(raw or "")
+    b, _ = _hz.pass_invisible(b, LEX)
+    b = b.strip().strip('"“”‘’\'')
+    b, _ = _hz.pass_typographic(b, LEX)
+    b = _hz.restore_urls(b, urls)
+    b = re.sub(r"\s+", " ", b.strip())
     b = b.strip('"“”‘’\'')
     return b.strip()
 

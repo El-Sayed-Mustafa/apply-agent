@@ -71,6 +71,8 @@ def reachable() -> str:
         msg = str(exc)
         if "egress" in msg:
             return "Supabase متقيّد — حصة نقل البيانات خلصت (exceed_egress_quota)"
+        if "db_size" in msg:
+            return "Supabase متقيّد — الداتابيز عدّت 500MB (exceed_db_size_quota). شغّل python -m src.prune"
         return f"الداتابيز مش بترد: {msg[:150]}"
 
 
