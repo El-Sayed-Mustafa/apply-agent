@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 import yaml
 from dotenv import load_dotenv
 
-from . import discovery
+from . import discovery, targeting
 from .adapters import Job, fetch
 from .aggregators import AGGREGATORS, fetch_all as fetch_aggregators
 
@@ -177,6 +177,19 @@ def dedupe_in_batch(jobs: list[Job]) -> list[Job]:
     return unique
 
 
+def worth_keeping(jobs: list[Job]) -> list[Job]:
+    """
+    اللي ممكن يعدّي الاستهداف بس هو اللي بيتخزن.
+
+    13 ديسمبر: Supabase قفل المشروع لأن jobs وصل 1.14GB (الحد 500MB) —
+    285 ألف وظيفة، 95% منها مسماها أو مكانها مرفوض من الأول. التقييم
+    كان بيرميهم برضه، فتخزينهم مالوش لازمة. لو الوظيفة لسه منشورة
+    وغيّرنا targeting.yaml، السحبة الجاية بتشوفها تاني وتحفظها.
+    """
+    return [j for j in jobs
+            if targeting.could_pass(j.title, j.location, j.remote_type)]
+
+
 def save(client, jobs: list[Job]) -> list[Job]:
     """احفظ الجديد بس. رجّع اللي اتحفظ فعلاً."""
     if not jobs:
@@ -266,8 +279,11 @@ def main() -> int:
         for a in alerts:
             print(f"   · {a}")
 
+    keep = worth_keeping(jobs)
+    print(f"🎯 {len(keep)} منهم ممكن يناسبوك — دول بس اللي بيتخزنوا")
+
     try:
-        new = save(client, jobs)
+        new = save(client, keep)
     except Exception:
         traceback.print_exc()
         return 1

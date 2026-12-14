@@ -125,3 +125,15 @@ def test_collect_marks_empty_separately(monkeypatch):
     monkeypatch.setattr(main, "fetch", lambda c: [])
     _, report = main.collect([{"name": "Quiet", "ats": "ashby", "token": "q"}])
     assert report[0]["status"] == "empty"
+
+
+def test_only_jobs_that_could_pass_are_stored():
+    # 13 ديسمبر: الداتابيز اتقفلت لأن كل وظيفة كانت بتتخزن، حتى المرفوضة
+    from src.adapters import Job
+    from src.main import worth_keeping
+    def job(title, loc, rt="unknown"):
+        return Job(company_name="X", ats="greenhouse", external_id=title,
+                   title=title, url="https://x/1", location=loc, remote_type=rt)
+    jobs = [job("AI Engineer", "Dubai, UAE"), job("Sales Manager", "Dubai, UAE"),
+            job("Machine Learning Engineer", "Anywhere", "remote")]
+    assert [j.title for j in worth_keeping(jobs)] == ["AI Engineer", "Machine Learning Engineer"]
