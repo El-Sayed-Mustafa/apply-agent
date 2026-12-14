@@ -1,4 +1,4 @@
-project_id = "wpyberjqlizxinxknglj"
+project_id = "apply-agent"   # الـref الفعلي بييجي من SUPABASE_URL وقت النشر
 
 [functions.telegram-webhook]
 # تليجرام مش بيبعت JWT بتاع Supabase — التحقق بيتم بالتوكن السري

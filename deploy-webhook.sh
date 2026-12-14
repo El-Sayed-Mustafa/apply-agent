@@ -6,8 +6,8 @@
 # التوكن من:  supabase.com/dashboard/account/tokens
 set -euo pipefail
 
-REF=wpyberjqlizxinxknglj
 set -a; . ./.env; set +a
+REF=$(echo "$SUPABASE_URL" | sed -E "s#https://([a-z0-9]+)\..*#\1#")
 
 echo "→ نشر الدالة"
 npx --yes supabase@latest functions deploy telegram-webhook \
